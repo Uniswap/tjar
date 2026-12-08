@@ -80,6 +80,9 @@ quote, not a guarantee; `maxFee` bounds the protocol-fee amount at execution.
   standard bridge at `0x4200000000000000000000000000000000000010`.
 - `l1ResourceRecipient` is mutable by the owner or `configSetter` and does not bump the
   release nonce. Already-initiated withdrawals retain the recipient captured at initiation.
+- `withdrawalMinGas` is the min gas limit passed to `withdrawTo`. It is mutable by the owner or
+  `configSetter`, bounded to [`MIN_WITHDRAWAL_GAS`, `MAX_WITHDRAWAL_GAS`], and does not bump the
+  release nonce. The ceiling keeps L1 finalization under the EIP-7825 per-transaction gas cap.
 - If the token ceases to be bridge-withdrawable, releases revert atomically. Recovery requires
   deploying and adopting a different releaser; changing the base configuration cannot replace
   the frozen resource.

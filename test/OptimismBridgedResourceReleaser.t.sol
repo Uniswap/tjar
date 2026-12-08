@@ -23,10 +23,11 @@ contract TestOptimismBridgedResourceReleaser is OptimismBridgedResourceReleaser 
     uint256 _threshold,
     address _tokenJar,
     address _feeController,
-    address _l1ResourceRecipient
+    address _l1ResourceRecipient,
+    uint32 _withdrawalMinGas
   )
     OptimismBridgedResourceReleaser(
-      _resource, _threshold, _tokenJar, _feeController, _l1ResourceRecipient
+      _resource, _threshold, _tokenJar, _feeController, _l1ResourceRecipient, _withdrawalMinGas
     )
   {
     MockERC20(_resource).approve(0x4200000000000000000000000000000000000010, type(uint256).max);
@@ -77,6 +78,7 @@ contract OptimismBridgedResourceReleaserTest is Test {
 
   uint256 internal constant INITIAL_THRESHOLD = 100e18;
   uint256 internal constant INITIAL_TOKEN_AMOUNT = 1000e18;
+  uint32 internal constant INITIAL_WITHDRAWAL_MIN_GAS = 200_000;
 
   Currency[] internal releaseMockToken;
 
@@ -93,7 +95,12 @@ contract OptimismBridgedResourceReleaserTest is Test {
     feeController = new FeeController(address(this));
     feeController.setFeeRecipient(protocolFeeRecipient);
     releaser = new TestOptimismBridgedResourceReleaser(
-      address(resource), INITIAL_THRESHOLD, address(tokenJar), address(feeController), l1OpsWallet
+      address(resource),
+      INITIAL_THRESHOLD,
+      address(tokenJar),
+      address(feeController),
+      l1OpsWallet,
+      INITIAL_WITHDRAWAL_MIN_GAS
     );
 
     tokenJar.setReleaser(address(releaser));
@@ -109,6 +116,7 @@ contract OptimismBridgedResourceReleaserTest is Test {
     assertEq(address(releaser.resource()), address(resource));
     assertEq(releaser.resourceRecipient(), address(releaser)); // pinned to self
     assertEq(releaser.l1ResourceRecipient(), l1OpsWallet);
+    assertEq(releaser.withdrawalMinGas(), INITIAL_WITHDRAWAL_MIN_GAS);
     assertEq(releaser.threshold(), INITIAL_THRESHOLD);
     assertEq(releaser.maxReleaseLength(), 20);
     assertEq(releaser.owner(), address(this));
@@ -127,7 +135,12 @@ contract OptimismBridgedResourceReleaserTest is Test {
 
     vm.expectEmit(true, true, true, true, L2_STANDARD_BRIDGE);
     emit MockL2StandardBridge.Withdrawn(
-      address(resource), address(releaser), l1OpsWallet, INITIAL_THRESHOLD, 200_000, bytes("")
+      address(resource),
+      address(releaser),
+      l1OpsWallet,
+      INITIAL_THRESHOLD,
+      INITIAL_WITHDRAWAL_MIN_GAS,
+      bytes("")
     );
 
     releaser.release(nonce, releaseMockToken, alice, type(uint256).max);
@@ -255,7 +268,12 @@ contract OptimismBridgedResourceReleaserTest is Test {
 
     vm.expectEmit(true, true, true, true, L2_STANDARD_BRIDGE);
     emit MockL2StandardBridge.Withdrawn(
-      address(resource), address(releaser), newWallet, INITIAL_THRESHOLD, 200_000, bytes("")
+      address(resource),
+      address(releaser),
+      newWallet,
+      INITIAL_THRESHOLD,
+      INITIAL_WITHDRAWAL_MIN_GAS,
+      bytes("")
     );
     releaser.release(nonce, releaseMockToken, alice, type(uint256).max);
     vm.stopPrank();
@@ -282,7 +300,12 @@ contract OptimismBridgedResourceReleaserTest is Test {
   function test_revert_constructor_zeroL1ResourceRecipient() public {
     vm.expectRevert(OptimismBridgedResourceReleaser.InvalidL1ResourceRecipient.selector);
     new TestOptimismBridgedResourceReleaser(
-      address(resource), INITIAL_THRESHOLD, address(tokenJar), address(feeController), address(0)
+      address(resource),
+      INITIAL_THRESHOLD,
+      address(tokenJar),
+      address(feeController),
+      address(0),
+      INITIAL_WITHDRAWAL_MIN_GAS
     );
   }
 
@@ -292,7 +315,12 @@ contract OptimismBridgedResourceReleaserTest is Test {
     MockERC20 plainToken = new MockERC20("Plain", "PLN", 18);
     vm.expectRevert(IResourceManager.InvalidConfig.selector);
     new TestOptimismBridgedResourceReleaser(
-      address(plainToken), INITIAL_THRESHOLD, address(tokenJar), address(feeController), l1OpsWallet
+      address(plainToken),
+      INITIAL_THRESHOLD,
+      address(tokenJar),
+      address(feeController),
+      l1OpsWallet,
+      INITIAL_WITHDRAWAL_MIN_GAS
     );
   }
 
@@ -306,7 +334,8 @@ contract OptimismBridgedResourceReleaserTest is Test {
       INITIAL_THRESHOLD,
       address(tokenJar),
       address(feeController),
-      l1OpsWallet
+      l1OpsWallet,
+      INITIAL_WITHDRAWAL_MIN_GAS
     );
   }
 
@@ -314,7 +343,12 @@ contract OptimismBridgedResourceReleaserTest is Test {
   function test_revert_constructor_zeroThreshold() public {
     vm.expectRevert(IResourceManager.InvalidConfig.selector);
     new TestOptimismBridgedResourceReleaser(
-      address(resource), 0, address(tokenJar), address(feeController), l1OpsWallet
+      address(resource),
+      0,
+      address(tokenJar),
+      address(feeController),
+      l1OpsWallet,
+      INITIAL_WITHDRAWAL_MIN_GAS
     );
   }
 
@@ -322,7 +356,12 @@ contract OptimismBridgedResourceReleaserTest is Test {
   function test_release_burnConfig() public {
     TokenJar burnJar = new TokenJar();
     TestOptimismBridgedResourceReleaser burnReleaser = new TestOptimismBridgedResourceReleaser(
-      address(resource), INITIAL_THRESHOLD, address(burnJar), address(feeController), L1_BURN
+      address(resource),
+      INITIAL_THRESHOLD,
+      address(burnJar),
+      address(feeController),
+      L1_BURN,
+      INITIAL_WITHDRAWAL_MIN_GAS
     );
     burnJar.setReleaser(address(burnReleaser));
     mockToken.mint(address(burnJar), INITIAL_TOKEN_AMOUNT);
@@ -332,9 +371,125 @@ contract OptimismBridgedResourceReleaserTest is Test {
 
     vm.expectEmit(true, true, true, true, L2_STANDARD_BRIDGE);
     emit MockL2StandardBridge.Withdrawn(
-      address(resource), address(burnReleaser), L1_BURN, INITIAL_THRESHOLD, 200_000, bytes("")
+      address(resource),
+      address(burnReleaser),
+      L1_BURN,
+      INITIAL_THRESHOLD,
+      INITIAL_WITHDRAWAL_MIN_GAS,
+      bytes("")
     );
     burnReleaser.release(0, releaseMockToken, alice, type(uint256).max);
+    vm.stopPrank();
+  }
+
+  function test_constructor_storesWithdrawalMinGas() public {
+    vm.expectEmit(false, false, false, true);
+    emit OptimismBridgedResourceReleaser.WithdrawalMinGasSet(0, 350_000);
+    TestOptimismBridgedResourceReleaser r = new TestOptimismBridgedResourceReleaser(
+      address(resource),
+      INITIAL_THRESHOLD,
+      address(tokenJar),
+      address(feeController),
+      l1OpsWallet,
+      350_000
+    );
+    assertEq(r.withdrawalMinGas(), 350_000);
+  }
+
+  function test_revert_constructor_withdrawalMinGasBelowFloor() public {
+    uint32 belowFloor = releaser.MIN_WITHDRAWAL_GAS() - 1;
+    vm.expectRevert(OptimismBridgedResourceReleaser.InvalidWithdrawalMinGas.selector);
+    new TestOptimismBridgedResourceReleaser(
+      address(resource),
+      INITIAL_THRESHOLD,
+      address(tokenJar),
+      address(feeController),
+      l1OpsWallet,
+      belowFloor
+    );
+  }
+
+  function test_revert_constructor_withdrawalMinGasAboveCeiling() public {
+    uint32 aboveCeiling = releaser.MAX_WITHDRAWAL_GAS() + 1;
+    vm.expectRevert(OptimismBridgedResourceReleaser.InvalidWithdrawalMinGas.selector);
+    new TestOptimismBridgedResourceReleaser(
+      address(resource),
+      INITIAL_THRESHOLD,
+      address(tokenJar),
+      address(feeController),
+      l1OpsWallet,
+      aboveCeiling
+    );
+  }
+
+  /// @dev settable by the configSetter, emits the change, and does not bump the nonce
+  function test_setWithdrawalMinGas() public {
+    uint256 nonceBefore = releaser.nonce();
+
+    vm.expectEmit(false, false, false, true, address(releaser));
+    emit OptimismBridgedResourceReleaser.WithdrawalMinGasSet(INITIAL_WITHDRAWAL_MIN_GAS, 300_000);
+
+    vm.prank(configSetter);
+    releaser.setWithdrawalMinGas(300_000);
+
+    assertEq(releaser.withdrawalMinGas(), 300_000);
+    assertEq(releaser.nonce(), nonceBefore);
+  }
+
+  function test_setWithdrawalMinGas_asOwner() public {
+    releaser.setWithdrawalMinGas(300_000); // test contract is owner
+    assertEq(releaser.withdrawalMinGas(), 300_000);
+  }
+
+  function test_setWithdrawalMinGas_bounds() public {
+    uint32 floor = releaser.MIN_WITHDRAWAL_GAS();
+    uint32 ceiling = releaser.MAX_WITHDRAWAL_GAS();
+
+    releaser.setWithdrawalMinGas(ceiling);
+    assertEq(releaser.withdrawalMinGas(), ceiling);
+
+    releaser.setWithdrawalMinGas(floor);
+    assertEq(releaser.withdrawalMinGas(), floor);
+  }
+
+  function test_revert_setWithdrawalMinGas_unauthorized() public {
+    vm.prank(alice);
+    vm.expectRevert(IResourceManager.Unauthorized.selector);
+    releaser.setWithdrawalMinGas(300_000);
+  }
+
+  function test_revert_setWithdrawalMinGas_belowFloor() public {
+    uint32 belowFloor = releaser.MIN_WITHDRAWAL_GAS() - 1;
+    vm.prank(configSetter);
+    vm.expectRevert(OptimismBridgedResourceReleaser.InvalidWithdrawalMinGas.selector);
+    releaser.setWithdrawalMinGas(belowFloor);
+  }
+
+  function test_revert_setWithdrawalMinGas_aboveCeiling() public {
+    uint32 aboveCeiling = releaser.MAX_WITHDRAWAL_GAS() + 1;
+    vm.prank(configSetter);
+    vm.expectRevert(OptimismBridgedResourceReleaser.InvalidWithdrawalMinGas.selector);
+    releaser.setWithdrawalMinGas(aboveCeiling);
+  }
+
+  /// @dev the next release passes the configured value as the bridge's min gas limit
+  function test_release_usesConfiguredWithdrawalMinGas() public {
+    uint32 newMinGas = 250_000;
+    vm.prank(configSetter);
+    releaser.setWithdrawalMinGas(newMinGas);
+
+    uint256 nonce = releaser.nonce();
+    vm.startPrank(alice);
+    resource.approve(address(releaser), type(uint256).max);
+
+    vm.expectCall(
+      L2_STANDARD_BRIDGE,
+      abi.encodeCall(
+        IL2StandardBridge.withdrawTo,
+        (address(resource), l1OpsWallet, INITIAL_THRESHOLD, newMinGas, bytes(""))
+      )
+    );
+    releaser.release(nonce, releaseMockToken, alice, type(uint256).max);
     vm.stopPrank();
   }
 }

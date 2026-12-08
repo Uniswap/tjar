@@ -29,9 +29,9 @@ import {ExchangeReleaser} from "./ExchangeReleaser.sol";
 /// @dev Config surface relative to the base: `resource` is frozen after construction and
 /// `resourceRecipient` is pinned to `address(this)` (both enforced via _validateConfig — the
 /// two-stage flow breaks under either changing); `threshold` and `maxReleaseLength` remain
-/// mutable through the usual atomic setConfig; `l1ResourceRecipient` is mutable via its own
-/// setter. A partner wanting a different bridged resource deploys a fresh releaser and rotates
-/// the jar to it.
+/// mutable through the usual atomic setConfig; `l1ResourceRecipient` and `withdrawalMinGas` are
+/// mutable via their own setters. A partner wanting a different bridged resource deploys a fresh
+/// releaser and rotates the jar to it.
 /// @custom:security-contact security@uniswap.org
 contract OptimismBridgedResourceReleaser is ExchangeReleaser {
   /// @notice Thrown when a config update attempts to change the frozen resource
@@ -43,6 +43,9 @@ contract OptimismBridgedResourceReleaser is ExchangeReleaser {
   /// @notice Thrown when setting the L1 resource recipient to the zero address
   error InvalidL1ResourceRecipient();
 
+  /// @notice Thrown when the withdrawal min gas is outside [MIN_WITHDRAWAL_GAS, MAX_WITHDRAWAL_GAS]
+  error InvalidWithdrawalMinGas();
+
   /// @notice Emitted when the L1 resource recipient is set, including at construction
   /// @param oldL1ResourceRecipient The previous L1 recipient (address(0) at construction)
   /// @param newL1ResourceRecipient The new L1 recipient
@@ -50,19 +53,31 @@ contract OptimismBridgedResourceReleaser is ExchangeReleaser {
     address indexed oldL1ResourceRecipient, address indexed newL1ResourceRecipient
   );
 
+  /// @notice Emitted when the withdrawal min gas is set, including at construction
+  /// @param oldWithdrawalMinGas The previous min gas (0 at construction)
+  /// @param newWithdrawalMinGas The new min gas
+  event WithdrawalMinGasSet(uint32 oldWithdrawalMinGas, uint32 newWithdrawalMinGas);
+
   /// @dev OP-stack predeploy address of the L2 Standard Bridge — identical on every OP-stack
   /// chain. Vendored as a constant (with IL2StandardBridge) so the heavyweight optimism
   /// dependency is not needed.
   address internal constant L2_STANDARD_BRIDGE = 0x4200000000000000000000000000000000000010;
 
-  /// @dev The minimum gas limit for the withdrawal transaction on L1; sized with headroom for
-  /// a contract recipient (e.g. an L1 forwarder). An under-gassed finalization is replayable
-  /// from bridge escrow, so this floor is about avoiding delay, not loss.
-  uint32 internal constant WITHDRAWAL_MIN_GAS = 200_000;
+  /// @notice The lowest allowed `withdrawalMinGas`
+  uint32 public constant MIN_WITHDRAWAL_GAS = 200_000;
+
+  /// @notice The highest allowed `withdrawalMinGas`
+  /// @dev Above ~15.9M the L1 finalization cannot fit in the 2^24 per-transaction gas cap
+  /// (EIP-7825) and the withdrawal can never be finalized
+  uint32 public constant MAX_WITHDRAWAL_GAS = 10_000_000;
 
   /// @notice Where the bridged resource is delivered on L1
   /// @dev `0xdead` is fine for burn-style configs
   address public l1ResourceRecipient;
+
+  /// @notice The minimum gas the L1 messenger gives to the L1StandardBridge call that delivers
+  /// the resource to `l1ResourceRecipient`
+  uint32 public withdrawalMinGas;
 
   /// @notice Creates a new OptimismBridgedResourceReleaser instance
   /// @param _resource The address of the resource token (must be an OptimismMintableERC20
@@ -71,6 +86,7 @@ contract OptimismBridgedResourceReleaser is ExchangeReleaser {
   /// @param _tokenJar The address of the TokenJar contract holding accumulated fee assets
   /// @param _feeController The address of the singleton protocol fee controller
   /// @param _l1ResourceRecipient The L1 address the bridged resource is delivered to
+  /// @param _withdrawalMinGas The initial min gas of the L1 bridge call
   /// @dev Sets resourceRecipient to address(this) to enable the two-stage flow:
   ///      Stage 1: collect tokens here (L2) -> Stage 2: bridge to the L1 recipient
   constructor(
@@ -78,7 +94,8 @@ contract OptimismBridgedResourceReleaser is ExchangeReleaser {
     uint256 _threshold,
     address _tokenJar,
     address _feeController,
-    address _l1ResourceRecipient
+    address _l1ResourceRecipient,
+    uint32 _withdrawalMinGas
   ) ExchangeReleaser(_resource, _threshold, _tokenJar, address(this), _feeController) {
     require(_l1ResourceRecipient != address(0), InvalidL1ResourceRecipient());
     // rehearse the bridge's withdrawTo dispatch: the resource is frozen, so a non-bridgeable
@@ -90,6 +107,7 @@ contract OptimismBridgedResourceReleaser is ExchangeReleaser {
     }
     l1ResourceRecipient = _l1ResourceRecipient;
     emit L1ResourceRecipientSet(address(0), _l1ResourceRecipient);
+    _setWithdrawalMinGas(_withdrawalMinGas);
   }
 
   /// @notice Set the L1 address the bridged resource is delivered to
@@ -103,6 +121,25 @@ contract OptimismBridgedResourceReleaser is ExchangeReleaser {
     require(_l1ResourceRecipient != address(0), InvalidL1ResourceRecipient());
     emit L1ResourceRecipientSet(l1ResourceRecipient, _l1ResourceRecipient);
     l1ResourceRecipient = _l1ResourceRecipient;
+  }
+
+  /// @notice Set the min gas of the L1 bridge call for withdrawals initiated from now on
+  /// @dev only callable by the `configSetter` or the `owner`; reverts outside
+  /// [MIN_WITHDRAWAL_GAS, MAX_WITHDRAWAL_GAS]. Does NOT bump the release nonce: like the L1
+  /// recipient, it does not change the terms a searcher prices against. Raise it when the L1
+  /// bridge call needs more gas, e.g. after an L1 gas repricing.
+  /// @param _withdrawalMinGas The new min gas
+  function setWithdrawalMinGas(uint32 _withdrawalMinGas) external onlyConfigSetterOrOwner {
+    _setWithdrawalMinGas(_withdrawalMinGas);
+  }
+
+  function _setWithdrawalMinGas(uint32 _withdrawalMinGas) private {
+    require(
+      _withdrawalMinGas >= MIN_WITHDRAWAL_GAS && _withdrawalMinGas <= MAX_WITHDRAWAL_GAS,
+      InvalidWithdrawalMinGas()
+    );
+    emit WithdrawalMinGasSet(withdrawalMinGas, _withdrawalMinGas);
+    withdrawalMinGas = _withdrawalMinGas;
   }
 
   /// @notice Constrains the release configuration to the two-stage-flow invariants
@@ -131,7 +168,7 @@ contract OptimismBridgedResourceReleaser is ExchangeReleaser {
         address(resource),
         l1ResourceRecipient,
         resource.balanceOf(address(this)),
-        WITHDRAWAL_MIN_GAS,
+        withdrawalMinGas,
         bytes("")
       );
   }
