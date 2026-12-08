@@ -84,7 +84,9 @@ limit of 7,256,884.
 
 On a chain that runs Amsterdam, add `--skip-simulation` to the `forge script` commands
 in this file. forge then gets the gas limit of each transaction from `eth_estimateGas`
-on the RPC node, multiplied by `--gas-estimate-multiplier` (default 130). Fund the
+on the RPC node, multiplied by `--gas-estimate-multiplier` (default 130). With this flag,
+forge sends the transactions one at a time and estimates each one after the previous one
+is mined, so the Factory estimate sees the deployed FeeController. Fund the
 deployer for the higher gas cost. The PoolManager example used 37,435,950 gas with
 Amsterdam rules and 5,253,854 gas with Osaka rules. Do not use `--gas-limit` for this.
 In `forge script` it sets the block gas limit of the local simulation, not the gas limit
